@@ -106,7 +106,7 @@ pub fn get_snapshots(conn: &Connection, repo_path: &Path) -> Option<Vec<Snapshot
                 base_hash: row.get(1)?,
                 timestamp: row.get(2)?,
                 message: row.get(3)?,
-                files_changed: row.get::<_, usize>(4)?,
+                files_changed: usize::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
             })
         })
         .ok()?;
