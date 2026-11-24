@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'plugins/**'
+  workflow_dispatch:
 
 jobs:
   sync-nvim:
@@ -18,8 +19,21 @@ jobs:
           fetch-depth: 0 # Required to fetch full history for subtree operations
 
       - name: Sync Neovim Plugin to Dedicated Repo
-        uses: nxtlvlsoftware/git-subtree-action@1.1
-        with:
-          repo: 'PJC-64/endur-nvim'
-          path: 'plugins/endur-nvim'
-          deploy_key: ${{ secrets.ENDUR_NVIM_DEPLOY_KEY }}
+        env:
+          DEPLOY_KEY: ${{ secrets.ENDUR_NVIM_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::ENDUR_NVIM_DEPLOY_KEY secret is not configured."
+            exit 1
+          fi
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/endur_nvim_deploy_key
+          chmod 600 ~/.ssh/endur_nvim_deploy_key
+
+          git subtree split --prefix=plugins/endur-nvim -b split-endur-nvim
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/endur_nvim_deploy_key -o IdentitiesOnly=yes" \
+            git push git@github.com:PJC-64/endur-nvim.git split-endur-nvim:refs/heads/main
