@@ -31,7 +31,8 @@ pub fn run() {
                 let mut last_status = None;
                 let mut last_log_tail = String::new();
                 let mut last_log_meta: Option<(u64, Option<std::time::SystemTime>)> = None;
-                let log_path = endur::database::RuntimeLock::get_endur_cache_home().join("endur.log");
+                let log_path =
+                    endur::database::RuntimeLock::get_endur_cache_home().join("endur.log");
 
                 loop {
                     // Check status and emit event if changed
