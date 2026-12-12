@@ -91,19 +91,32 @@ pub async fn start() {
     #[cfg(all(not(unix), not(windows)))]
     let _ = (&shutdown_tx, &reload_tx);
 
-    let mut pending_captures = std::collections::HashMap::<std::path::PathBuf, Instant>::new();
+    const DEBOUNCE_DELAY: tokio::time::Duration = tokio::time::Duration::from_millis(500);
+    const MAX_DEBOUNCE_WAIT: tokio::time::Duration = tokio::time::Duration::from_secs(5);
+
+    // Maps repo path -> (first_event_time, next_due_time)
+    let mut pending_captures =
+        std::collections::HashMap::<std::path::PathBuf, (Instant, Instant)>::new();
+    let mut in_flight = std::collections::HashSet::<std::path::PathBuf>::new();
+    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<std::path::PathBuf>();
 
     // Run initial capture on all repos
     for repo in &currently_watched {
         let _keep_lock = &file;
-        process_directory(repo);
+        let repo_clone = repo.clone();
+        let done_tx_clone = done_tx.clone();
+        in_flight.insert(repo.clone());
+        tokio::task::spawn_blocking(move || {
+            process_directory(&repo_clone);
+            let _ = done_tx_clone.send(repo_clone);
+        });
     }
 
     let signal_fut = wait_for_signal();
     tokio::pin!(signal_fut);
 
     loop {
-        let earliest_due = pending_captures.values().copied().min();
+        let earliest_due = pending_captures.values().map(|(_, due)| *due).min();
 
         tokio::select! {
             _ = &mut signal_fut => {
@@ -134,7 +147,17 @@ pub async fn start() {
                 currently_watched = new_repos;
             }
             Some((repo, _file)) = event_rx.recv() => {
-                pending_captures.insert(repo, Instant::now() + tokio::time::Duration::from_millis(500));
+                let now = Instant::now();
+                pending_captures
+                    .entry(repo)
+                    .and_modify(|(first, due)| {
+                        let max_due = *first + MAX_DEBOUNCE_WAIT;
+                        *due = (now + DEBOUNCE_DELAY).min(max_due);
+                    })
+                    .or_insert_with(|| (now, now + DEBOUNCE_DELAY));
+            }
+            Some(finished_repo) = done_rx.recv() => {
+                in_flight.remove(&finished_repo);
             }
             _ = shutdown_rx.recv() => {
                 info!("Shutting down poller task...");
@@ -148,15 +171,20 @@ pub async fn start() {
             } => {
                 let now = Instant::now();
                 let mut due_repos = Vec::new();
-                for (repo, due_time) in &pending_captures {
-                    if now >= *due_time {
+                for (repo, (_, due_time)) in &pending_captures {
+                    if now >= *due_time && !in_flight.contains(repo) {
                         due_repos.push(repo.clone());
                     }
                 }
                 for repo in due_repos {
                     pending_captures.remove(&repo);
                     let _keep_lock = &file;
-                    process_directory(&repo);
+                    let done_tx_clone = done_tx.clone();
+                    in_flight.insert(repo.clone());
+                    tokio::task::spawn_blocking(move || {
+                        process_directory(&repo);
+                        let _ = done_tx_clone.send(repo);
+                    });
                 }
             }
         }
