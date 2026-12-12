@@ -1,24 +1,24 @@
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+import adapter from "@sveltejs/adapter-static";
 
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [sveltekit()],
+  plugins: [
+    await sveltekit({
+      adapter: adapter({
+        fallback: "index.html",
+      }),
+      alias: {
+        $lib: "src/lib",
+      },
+    }),
+  ],
 
   build: {
     target: "es2022",
-  },
-  esbuild: {
-    supported: {
-      destructuring: true,
-    },
-  },
-  optimizeDeps: {
-    esbuildOptions: {
-      target: "es2022",
-    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
