@@ -121,7 +121,6 @@ pub fn get_endur_cli_path() -> std::path::PathBuf {
 #[cfg(target_os = "macos")]
 pub fn install() -> Result<()> {
     if is_installed() {
-        println!("Service is already installed. Performing reinstallation...");
         let _ = uninstall();
     }
 
@@ -130,10 +129,6 @@ pub fn install() -> Result<()> {
     let launch_agents_dir = home.join("Library").join("LaunchAgents");
     let plist_path = launch_agents_dir.join("com.endur.daemon.plist");
 
-    println!(
-        "Creating startup service config at: {}",
-        plist_path.display()
-    );
     create_dir_all(&launch_agents_dir)
         .context("Failed to create Library/LaunchAgents directory")?;
 
@@ -142,7 +137,6 @@ pub fn install() -> Result<()> {
     fs::write(&plist_path, plist_content).context("Failed to write plist file")?;
 
     let uid = get_uid()?;
-    println!("Registering service with launchctl...");
 
     // Attempt bootstrap (modern macOS launchctl)
     let status = Command::new("launchctl")
@@ -151,25 +145,24 @@ pub fn install() -> Result<()> {
             &format!("gui/{uid}"),
             plist_path.to_str().unwrap(),
         ])
-        .status();
+        .output();
 
     match status {
-        Ok(s) if s.success() => {
-            println!("Endur startup service successfully installed and started.");
-            Ok(())
-        }
+        Ok(o) if o.status.success() => Ok(()),
         _ => {
             // Fallback to load
-            println!("bootstrap failed or launchctl modern GUI not available. Falling back to 'launchctl load'...");
-            let load_status = Command::new("launchctl")
+            let load_output = Command::new("launchctl")
                 .args(["load", plist_path.to_str().unwrap()])
-                .status()
+                .output()
                 .context("Failed to execute launchctl load")?;
-            if load_status.success() {
-                println!("Endur startup service successfully loaded.");
+            if load_output.status.success() {
                 Ok(())
             } else {
-                Err(anyhow!("Failed to register service with launchctl"))
+                let stderr = String::from_utf8_lossy(&load_output.stderr);
+                Err(anyhow!(
+                    "Failed to register service with launchctl: {}",
+                    stderr.trim()
+                ))
             }
         }
     }
@@ -184,45 +177,11 @@ pub fn uninstall() -> Result<()> {
         .join("com.endur.daemon.plist");
 
     if !plist_path.exists() {
-        println!("Service configuration file does not exist. Service is not installed.");
         return Ok(());
     }
 
-    let uid = get_uid()?;
-    println!("Stopping service and unregistering from launchctl...");
-
-    // Attempt bootout
-    let status = Command::new("launchctl")
-        .args([
-            "bootout",
-            &format!("gui/{uid}"),
-            plist_path.to_str().unwrap(),
-        ])
-        .status();
-
-    let stopped = match status {
-        Ok(s) if s.success() => true,
-        _ => {
-            // Fallback to unload
-            let unload_status = Command::new("launchctl")
-                .args(["unload", plist_path.to_str().unwrap()])
-                .status();
-            match unload_status {
-                Ok(s) => s.success(),
-                _ => false,
-            }
-        }
-    };
-
-    if stopped {
-        println!("Service stopped and unregistered successfully.");
-    } else {
-        println!("Warning: Service could not be stopped/unregistered (it might not be running).");
-    }
-
-    println!("Removing configuration file: {}", plist_path.display());
+    let _ = stop();
     fs::remove_file(&plist_path).context("Failed to remove plist file")?;
-    println!("Endur startup service successfully uninstalled.");
     Ok(())
 }
 
@@ -277,28 +236,32 @@ pub fn start() -> Result<()> {
             &format!("gui/{uid}"),
             plist_path.to_str().unwrap(),
         ])
-        .status();
+        .output();
 
     let _ = Command::new("launchctl")
         .args(["load", plist_path.to_str().unwrap()])
-        .status();
+        .output();
 
     // 2. Now run kickstart to ensure it is actually running
     let status = Command::new("launchctl")
         .args(["kickstart", "-k", &format!("gui/{uid}/com.endur.daemon")])
-        .status();
+        .output();
 
     match status {
-        Ok(s) if s.success() => Ok(()),
+        Ok(o) if o.status.success() => Ok(()),
         _ => {
-            let status = Command::new("launchctl")
+            let output = Command::new("launchctl")
                 .args(["start", "com.endur.daemon"])
-                .status()
+                .output()
                 .context("Failed to run launchctl start")?;
-            if status.success() {
+            if output.status.success() {
                 Ok(())
             } else {
-                Err(anyhow!("Failed to start launchctl service"))
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                Err(anyhow!(
+                    "Failed to start launchctl service: {}",
+                    stderr.trim()
+                ))
             }
         }
     }
@@ -325,17 +288,17 @@ pub fn stop() -> Result<()> {
             &format!("gui/{uid}"),
             plist_path.to_str().unwrap(),
         ])
-        .status();
+        .output();
 
     let stopped = match status {
-        Ok(s) if s.success() => true,
+        Ok(o) if o.status.success() => true,
         _ => {
             // Fallback to unload
             let unload_status = Command::new("launchctl")
                 .args(["unload", plist_path.to_str().unwrap()])
-                .status();
+                .output();
             match unload_status {
-                Ok(s) => s.success(),
+                Ok(o) => o.status.success(),
                 _ => false,
             }
         }
@@ -351,7 +314,6 @@ pub fn stop() -> Result<()> {
 #[cfg(target_os = "linux")]
 pub fn install() -> Result<()> {
     if is_installed() {
-        println!("Service is already installed. Performing reinstallation...");
         let _ = uninstall();
     }
 
@@ -360,44 +322,45 @@ pub fn install() -> Result<()> {
     let systemd_dir = home.join(".config").join("systemd").join("user");
     let service_path = systemd_dir.join("endur.service");
 
-    println!(
-        "Creating systemd service config at: {}",
-        service_path.display()
-    );
     create_dir_all(&systemd_dir).context("Failed to create systemd user directory")?;
 
     let service_content = format_systemd_unit(&exe_path);
 
     fs::write(&service_path, service_content).context("Failed to write systemd service file")?;
 
-    println!("Reloading systemd manager configuration...");
-    let status = Command::new("systemctl")
+    let output = Command::new("systemctl")
         .args(["--user", "daemon-reload"])
-        .status()
+        .output()
         .context("Failed to run 'systemctl --user daemon-reload'")?;
-    if !status.success() {
-        return Err(anyhow!("systemctl daemon-reload failed"));
+    if !output.status.success() {
+        return Err(anyhow!(
+            "systemctl daemon-reload failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
 
-    println!("Enabling endur service...");
-    let status = Command::new("systemctl")
+    let output = Command::new("systemctl")
         .args(["--user", "enable", "endur"])
-        .status()
+        .output()
         .context("Failed to run 'systemctl --user enable'")?;
-    if !status.success() {
-        return Err(anyhow!("systemctl enable failed"));
+    if !output.status.success() {
+        return Err(anyhow!(
+            "systemctl enable failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
 
-    println!("Starting endur service...");
-    let status = Command::new("systemctl")
+    let output = Command::new("systemctl")
         .args(["--user", "start", "endur"])
-        .status()
+        .output()
         .context("Failed to run 'systemctl --user start'")?;
-    if !status.success() {
-        return Err(anyhow!("systemctl start failed"));
+    if !output.status.success() {
+        return Err(anyhow!(
+            "systemctl start failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
 
-    println!("Endur startup service successfully installed and started.");
     Ok(())
 }
 
@@ -411,29 +374,23 @@ pub fn uninstall() -> Result<()> {
         .join("endur.service");
 
     if !service_path.exists() {
-        println!("Service configuration file does not exist. Service is not installed.");
         return Ok(());
     }
 
-    println!("Stopping endur service...");
     let _ = Command::new("systemctl")
         .args(["--user", "stop", "endur"])
-        .status();
+        .output();
 
-    println!("Disabling endur service...");
     let _ = Command::new("systemctl")
         .args(["--user", "disable", "endur"])
-        .status();
+        .output();
 
-    println!("Removing configuration file: {}", service_path.display());
     fs::remove_file(&service_path).context("Failed to remove systemd service file")?;
 
-    println!("Reloading systemd manager configuration...");
     let _ = Command::new("systemctl")
         .args(["--user", "daemon-reload"])
-        .status();
+        .output();
 
-    println!("Endur startup service successfully uninstalled.");
     Ok(())
 }
 
@@ -462,27 +419,33 @@ pub fn is_running() -> Result<bool> {
 
 #[cfg(target_os = "linux")]
 pub fn start() -> Result<()> {
-    let status = Command::new("systemctl")
+    let output = Command::new("systemctl")
         .args(["--user", "start", "endur"])
-        .status()
+        .output()
         .context("Failed to run systemctl start")?;
-    if status.success() {
+    if output.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("Failed to start systemd service"))
+        Err(anyhow!(
+            "Failed to start systemd service: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 }
 
 #[cfg(target_os = "linux")]
 pub fn stop() -> Result<()> {
-    let status = Command::new("systemctl")
+    let output = Command::new("systemctl")
         .args(["--user", "stop", "endur"])
-        .status()
+        .output()
         .context("Failed to run systemctl stop")?;
-    if status.success() {
+    if output.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("Failed to stop systemd service"))
+        Err(anyhow!(
+            "Failed to stop systemd service: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 }
 

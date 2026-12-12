@@ -276,7 +276,7 @@ pub fn get_selector_entries(current_dir: String) -> Result<Vec<SelectorEntry>, S
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    let is_repo = path.join(".git").is_dir();
+                    let is_repo = path.join(".git").exists();
                     entries.push(SelectorEntry {
                         name,
                         path: path.to_string_lossy().to_string(),
@@ -293,5 +293,5 @@ pub fn get_selector_entries(current_dir: String) -> Result<Vec<SelectorEntry>, S
 #[tauri::command]
 pub fn is_git_repo(path: String) -> Result<bool, String> {
     let p = Path::new(&path);
-    Ok(p.join(".git").is_dir())
+    Ok(p.join(".git").exists())
 }
