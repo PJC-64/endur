@@ -32,7 +32,15 @@ fn format_repo_path(path: &str) -> String {
         let candidate = format!("{comp}{separator}{result}");
         if candidate.len() + 4 > 30 {
             if result.is_empty() {
-                return format!(".../{}", &comp[comp.len().saturating_sub(26)..]);
+                let tail: String = comp
+                    .chars()
+                    .rev()
+                    .take(26)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                return format!(".../{tail}");
             }
             return format!(".../{result}");
         }
@@ -175,29 +183,22 @@ pub fn get_snapshot_metrics(
         let latency_sparkline = create_sparkline(last_40_latencies);
         let activity_sparkline = create_sparkline(last_40_changes);
 
+        let write_summary = |writer: &mut io::BufWriter<&mut dyn io::Write>| -> io::Result<()> {
+            writeln!(writer, "Summary:")?;
+            writeln!(writer, "  Total Snapshots     : {}", total_snapshots)?;
+            writeln!(writer, "  Watched Repositories: {}", unique_repos.len())?;
+            writeln!(writer, "  Total Files Changed : {}", total_files)?;
+            writeln!(writer, "  Total Insertions    : {} (+)", total_insertions)?;
+            writeln!(writer, "  Total Deletions     : {} (-)", total_deletions)?;
+            writeln!(writer, "  Average Latency     : {}", formatted_avg)?;
+            writeln!(writer, "  Maximum Latency     : {}", formatted_max)?;
+            writeln!(writer, "  Latency Trend       : {latency_sparkline}")?;
+            writeln!(writer, "  Activity Trend      : {activity_sparkline}")?;
+            Ok(())
+        };
+
         if summary_at_top {
-            writeln!(&mut writer, "Summary:")?;
-            writeln!(&mut writer, "  Total Snapshots     : {}", total_snapshots)?;
-            writeln!(
-                &mut writer,
-                "  Watched Repositories: {}",
-                unique_repos.len()
-            )?;
-            writeln!(&mut writer, "  Total Files Changed : {}", total_files)?;
-            writeln!(
-                &mut writer,
-                "  Total Insertions    : {} (+)",
-                total_insertions
-            )?;
-            writeln!(
-                &mut writer,
-                "  Total Deletions     : {} (-)",
-                total_deletions
-            )?;
-            writeln!(&mut writer, "  Average Latency     : {}", formatted_avg)?;
-            writeln!(&mut writer, "  Maximum Latency     : {}", formatted_max)?;
-            writeln!(&mut writer, "  Latency Trend       : {latency_sparkline}")?;
-            writeln!(&mut writer, "  Activity Trend      : {activity_sparkline}")?;
+            write_summary(&mut writer)?;
             writeln!(&mut writer, "{}", "-".repeat(header.len()))?;
         }
 
@@ -251,28 +252,7 @@ pub fn get_snapshot_metrics(
 
         if !summary_at_top {
             writeln!(&mut writer, "{}", "-".repeat(header.len()))?;
-            writeln!(&mut writer, "Summary:")?;
-            writeln!(&mut writer, "  Total Snapshots     : {}", total_snapshots)?;
-            writeln!(
-                &mut writer,
-                "  Watched Repositories: {}",
-                unique_repos.len()
-            )?;
-            writeln!(&mut writer, "  Total Files Changed : {}", total_files)?;
-            writeln!(
-                &mut writer,
-                "  Total Insertions    : {} (+)",
-                total_insertions
-            )?;
-            writeln!(
-                &mut writer,
-                "  Total Deletions     : {} (-)",
-                total_deletions
-            )?;
-            writeln!(&mut writer, "  Average Latency     : {}", formatted_avg)?;
-            writeln!(&mut writer, "  Maximum Latency     : {}", formatted_max)?;
-            writeln!(&mut writer, "  Latency Trend       : {latency_sparkline}")?;
-            writeln!(&mut writer, "  Activity Trend      : {activity_sparkline}")?;
+            write_summary(&mut writer)?;
         }
     } else {
         loop {
@@ -283,7 +263,10 @@ pub fn get_snapshot_metrics(
             }
             match scrape_log(input_line) {
                 Ok(Some(mut output)) => {
-                    scrape_git(&mut output, &mut repo_cache)?;
+                    if let Err(e) = scrape_git(&mut output, &mut repo_cache) {
+                        eprintln!("line {line}: git scrape error: {e}");
+                        continue;
+                    }
                     writeln!(&mut writer, "{output}")?;
                 }
                 Ok(None) => {}
@@ -447,6 +430,11 @@ mod tests {
             format_repo_path("/an/extremely/long/path/to/some/project/directory/endur"),
             ".../project/directory/endur"
         );
+        // Must not panic when a single component exceeds 26 bytes with multi-byte UTF-8.
+        let utf8_dir = "/tmp/café-日本語-プロジェクト-リポジトリ-テスト";
+        let shortened = format_repo_path(utf8_dir);
+        assert!(shortened.starts_with(".../"));
+        assert!(shortened.chars().count() <= 30);
     }
 
     #[test]

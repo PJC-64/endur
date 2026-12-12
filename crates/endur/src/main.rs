@@ -654,7 +654,10 @@ async fn main() {
                         endur::cache::evict_repo(db, Path::new(repo));
                     }
                 }
-                config.save();
+                if let Err(e) = config.save() {
+                    eprintln!("Error saving config: {e}");
+                    process::exit(1);
+                }
                 println!("Cleaned up configuration successfully.");
 
                 // Notify daemon
@@ -700,7 +703,10 @@ async fn watch_dir(path: &std::path::Path, watch_config: WatchConfig) {
             process::exit(1);
         }
     };
-    config.save();
+    if let Err(e) = config.save() {
+        eprintln!("Error saving config: {e}");
+        process::exit(1);
+    }
     println!("Started watching {watched_path}");
 
     // Notify daemon
@@ -725,7 +731,10 @@ async fn unwatch_dir(path: &std::path::Path) {
             process::exit(1);
         }
     };
-    config.save();
+    if let Err(e) = config.save() {
+        eprintln!("Error saving config: {e}");
+        process::exit(1);
+    }
     println!("Stopped watching {unwatched_path}");
 
     if let Some(conn) = endur::cache::open() {
@@ -748,33 +757,11 @@ fn check_if_user() -> bool {
 
 /// Stops the running endur poller.
 async fn kill() {
-    match endur::poller::send_uds_command("kill").await {
-        Ok(res) => {
-            println!("Sent kill command to daemon: {res}");
-        }
-        Err(_) => {
-            if RuntimeLock::is_active() {
-                let mut runtime_lock = RuntimeLock::load();
-                if let Some(pid) = runtime_lock.pid {
-                    let _ = RuntimeLock::kill_process(pid);
-                    for _ in 0..10 {
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                        if !RuntimeLock::is_active() {
-                            break;
-                        }
-                    }
-                    runtime_lock = RuntimeLock::load();
-                    runtime_lock.pid = None;
-                    runtime_lock.save();
-                    println!("Endur server (PID {pid}) terminated via process signal fallback.");
-                } else {
-                    runtime_lock.pid = None;
-                    runtime_lock.save();
-                    println!("Endur server lock file cleared (no active PID recorded).");
-                }
-            } else {
-                println!("Endur server is not running.");
-            }
+    match endur::poller::stop_daemon().await {
+        Ok(msg) => println!("{msg}"),
+        Err(e) => {
+            eprintln!("{e}");
+            process::exit(1);
         }
     }
 }

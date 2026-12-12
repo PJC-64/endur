@@ -9,6 +9,63 @@ use std::fs::{self, create_dir_all};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::Command;
 
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn systemd_quote(s: &str) -> String {
+    let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+pub fn format_launchd_plist(exe_path: &std::path::Path) -> String {
+    let escaped = xml_escape(&exe_path.to_string_lossy());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.endur.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{escaped}</string>
+        <string>serve</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+pub fn format_systemd_unit(exe_path: &std::path::Path) -> String {
+    let quoted = systemd_quote(&exe_path.to_string_lossy());
+    format!(
+        r#"[Unit]
+Description=Endur Git Auto-Backup Daemon
+After=default.target
+
+[Service]
+ExecStart={quoted} serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+"#
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn get_uid() -> Result<String> {
     Ok(rustix::process::getuid().as_raw().to_string())
@@ -80,29 +137,7 @@ pub fn install() -> Result<()> {
     create_dir_all(&launch_agents_dir)
         .context("Failed to create Library/LaunchAgents directory")?;
 
-    let plist_content = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.endur.daemon</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{}</string>
-        <string>serve</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ProcessType</key>
-    <string>Background</string>
-</dict>
-</plist>
-"#,
-        exe_path.to_string_lossy()
-    );
+    let plist_content = format_launchd_plist(&exe_path);
 
     fs::write(&plist_path, plist_content).context("Failed to write plist file")?;
 
@@ -331,21 +366,7 @@ pub fn install() -> Result<()> {
     );
     create_dir_all(&systemd_dir).context("Failed to create systemd user directory")?;
 
-    let service_content = format!(
-        r#"[Unit]
-Description=Endur Git Auto-Backup Daemon
-After=default.target
-
-[Service]
-ExecStart={} serve
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-"#,
-        exe_path.to_string_lossy()
-    );
+    let service_content = format_systemd_unit(&exe_path);
 
     fs::write(&service_path, service_content).context("Failed to write systemd service file")?;
 
@@ -624,4 +645,22 @@ pub fn stop() -> Result<()> {
     Err(anyhow!(
         "Service management is not supported on this platform."
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn test_format_systemd_unit_quotes_spaces() {
+        let unit = format_systemd_unit(Path::new("/home/user/My Apps/endur"));
+        assert!(unit.contains("ExecStart=\"/home/user/My Apps/endur\" serve"));
+    }
+
+    #[test]
+    fn test_format_launchd_plist_escapes_xml() {
+        let plist = format_launchd_plist(Path::new("/Users/me/A & B <app>/endur"));
+        assert!(plist.contains("<string>/Users/me/A &amp; B &lt;app&gt;/endur</string>"));
+    }
 }

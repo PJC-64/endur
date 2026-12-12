@@ -120,7 +120,7 @@ impl Endur {
     }
 
     pub fn save_config(&self, cfg: &Config) {
-        cfg.save_to_path(self.config_path().as_path());
+        cfg.save_to_path(self.config_path().as_path()).unwrap();
     }
 
     pub fn runtime_lock_path(&self) -> path::PathBuf {

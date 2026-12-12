@@ -998,7 +998,10 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                                     if let Err(e) = config.set_watch(path_str.clone(), crate::config::WatchConfig::default()) {
                                         state.show_message(format!("Failed to watch: {}", e));
                                     } else {
-                                        config.save();
+                                        if let Err(e) = config.save() {
+                                            state.show_message(format!("Failed to save config: {e}"));
+                                            continue;
+                                        }
                                         let _ = crate::poller::send_uds_command("reload").await;
                                         state.show_message(format!("Started watching {}", path_str));
                                         let mut new_repos: Vec<PathBuf> = crate::config::Config::load().git_repos().collect();
@@ -1029,7 +1032,10 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                                     if let Err(e) = config.set_watch(path_str.clone(), crate::config::WatchConfig::default()) {
                                         state.show_message(format!("Failed to watch: {}", e));
                                     } else {
-                                        config.save();
+                                        if let Err(e) = config.save() {
+                                            state.show_message(format!("Failed to save config: {e}"));
+                                            continue;
+                                        }
                                         let _ = crate::poller::send_uds_command("reload").await;
                                         state.show_message(format!("Started watching {}", path_str));
                                         let mut new_repos: Vec<PathBuf> = crate::config::Config::load().git_repos().collect();
@@ -1061,7 +1067,10 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Err(e) = config.set_watch(path_str.clone(), crate::config::WatchConfig::default()) {
                                     state.show_message(format!("Failed to watch: {}", e));
                                 } else {
-                                    config.save();
+                                    if let Err(e) = config.save() {
+                                        state.show_message(format!("Failed to save config: {e}"));
+                                        continue;
+                                    }
                                     let _ = crate::poller::send_uds_command("reload").await;
                                     state.show_message(format!("Started watching {}", path_str));
                                     let mut new_repos: Vec<PathBuf> = crate::config::Config::load().git_repos().collect();
@@ -1271,7 +1280,10 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                                                     if let Err(e) = config.set_unwatch(path_str.clone()) {
                                                         state.show_message(format!("Failed to unwatch: {}", e));
                                                     } else {
-                                                        config.save();
+                                                        if let Err(e) = config.save() {
+                                            state.show_message(format!("Failed to save config: {e}"));
+                                            continue;
+                                        }
                                                         if let Some(conn) = crate::cache::open() {
                                                             crate::cache::evict_repo(&conn, std::path::Path::new(&path_str));
                                                         }
@@ -1310,7 +1322,10 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                                                         crate::cache::evict_repo(db, std::path::Path::new(repo));
                                                     }
                                                 }
-                                                config.save();
+                                                if let Err(e) = config.save() {
+                                            state.show_message(format!("Failed to save config: {e}"));
+                                            continue;
+                                        }
                                                 let _ = crate::poller::send_uds_command("reload").await;
                                                 state.show_message(format!("Cleaned up {} repositories.", to_remove.len()));
                                                 let mut new_repos: Vec<PathBuf> = crate::config::Config::load().git_repos().collect();

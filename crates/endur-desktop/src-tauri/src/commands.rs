@@ -4,7 +4,7 @@ use endur::poller;
 use endur::service;
 use endur::snapshots::{self, SnapshotInfo};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Serialize)]
 pub struct DaemonStatus {
@@ -79,49 +79,9 @@ fn spawn_daemon_process() -> Result<(), String> {
 pub async fn control_daemon(action: String) -> Result<(), String> {
     match action.as_str() {
         "start" => spawn_daemon_process(),
-        "stop" => {
-            let _ = poller::send_uds_command("kill").await;
-            if RuntimeLock::is_active() {
-                let mut lock = RuntimeLock::load();
-                if let Some(pid) = lock.pid {
-                    let _ = RuntimeLock::kill_process(pid);
-                    for _ in 0..10 {
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                        if !RuntimeLock::is_active() {
-                            break;
-                        }
-                    }
-                }
-                lock = RuntimeLock::load();
-                lock.pid = None;
-                lock.save();
-            }
-            Ok(())
-        }
+        "stop" => poller::stop_daemon().await.map(|_| ()),
         "restart" => {
-            // 1. Terminate the running daemon
-            let _ = poller::send_uds_command("kill").await;
-
-            // Wait up to 1 second for the process to exit and release lock
-            let mut exited = false;
-            for _ in 0..10 {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                if poller::send_uds_command("status").await.is_err() && !RuntimeLock::is_active() {
-                    exited = true;
-                    break;
-                }
-            }
-
-            if !exited {
-                // Force reset lock PID if it didn't shut down cleanly
-                if RuntimeLock::is_active() {
-                    let mut lock = RuntimeLock::load();
-                    lock.pid = None;
-                    lock.save();
-                }
-            }
-
-            // 2. Start it again
+            poller::stop_daemon().await?;
             spawn_daemon_process()
         }
         _ => Err("Invalid action".to_string()),
@@ -130,7 +90,7 @@ pub async fn control_daemon(action: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_watched_repositories() -> Result<Vec<String>, String> {
-    let config = Config::load();
+    let config = Config::load_or_err().map_err(|e| e.to_string())?;
     let repos: Vec<String> = config.repos.keys().cloned().collect();
     Ok(repos)
 }
@@ -138,7 +98,7 @@ pub fn get_watched_repositories() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn toggle_watch_repo(path: String, watch: bool) -> Result<(), String> {
     {
-        let mut config = Config::load();
+        let mut config = Config::load_or_err().map_err(|e| e.to_string())?;
         if watch {
             config
                 .set_watch(path.clone(), WatchConfig::default())
@@ -151,7 +111,7 @@ pub async fn toggle_watch_repo(path: String, watch: bool) -> Result<(), String> 
                 endur::cache::evict_repo(&conn, Path::new(&path));
             }
         }
-        config.save();
+        config.save().map_err(|e| e.to_string())?;
     }
     let _ = poller::send_uds_command("reload").await;
     Ok(())
@@ -290,30 +250,8 @@ pub struct SelectorEntry {
 
 #[tauri::command]
 pub fn get_base_root_dir() -> Result<String, String> {
-    let config = Config::load();
-    let base_root = if let Some(ref br) = config.base_root {
-        let expanded = if let Some(stripped) = br.strip_prefix("~/") {
-            if let Some(home) = dirs::home_dir() {
-                home.join(stripped)
-            } else {
-                PathBuf::from(br)
-            }
-        } else {
-            PathBuf::from(br)
-        };
-        if expanded.exists() {
-            expanded
-        } else {
-            dirs::home_dir()
-                .map(|h| h.join("Development"))
-                .unwrap_or_else(|| PathBuf::from("/"))
-        }
-    } else {
-        dirs::home_dir()
-            .map(|h| h.join("Development"))
-            .unwrap_or_else(|| PathBuf::from("/"))
-    };
-    Ok(base_root.to_string_lossy().to_string())
+    let config = Config::load_or_err().map_err(|e| e.to_string())?;
+    Ok(config.resolve_base_root().to_string_lossy().to_string())
 }
 
 #[tauri::command]
