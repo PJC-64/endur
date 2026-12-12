@@ -162,11 +162,9 @@ impl Config {
     }
 
     /// Save config to disk in ~/.config/endur/config.toml
-    pub fn save(&self) {
-        match Self::default_path() {
-            Ok(path) => self.save_to_path(&path),
-            Err(e) => eprintln!("Error getting default path: {e}"),
-        }
+    pub fn save(&self) -> Result<()> {
+        let path = Self::default_path()?;
+        self.save_to_path(&path)
     }
 
     pub fn create_dir(path: &Path) -> Result<()> {
@@ -182,19 +180,11 @@ impl Config {
     }
 
     /// Attempts to create parent dirs, serialize `self` as TOML and atomically write to disk.
-    pub fn save_to_path(&self, path: &Path) {
-        if let Err(e) = Self::create_dir(path) {
-            eprintln!("{e}");
-            return;
-        }
+    pub fn save_to_path(&self, path: &Path) -> Result<()> {
+        Self::create_dir(path)?;
 
-        let config_string = match toml::to_string(self) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("Unexpected error when serializing config: {e}");
-                return;
-            }
-        };
+        let config_string = toml::to_string(self)
+            .map_err(|e| format!("Unexpected error when serializing config: {e}"))?;
 
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -209,15 +199,14 @@ impl Config {
             nanos
         );
         let temp_path = path.with_file_name(temp_name);
-        if let Err(e) = fs::write(&temp_path, &config_string) {
-            eprintln!("Unable to write temp config file: {e}");
-            return;
-        }
+        fs::write(&temp_path, &config_string)
+            .map_err(|e| format!("Unable to write temp config file: {e}"))?;
 
         if let Err(e) = fs::rename(&temp_path, path) {
-            eprintln!("Unable to update config file: {e}");
             let _ = fs::remove_file(&temp_path);
+            return Err(format!("Unable to update config file: {e}").into());
         }
+        Ok(())
     }
 
     pub fn set_watch(&mut self, path: String, cfg: WatchConfig) -> Result<String> {
@@ -468,6 +457,30 @@ impl Config {
             }
             println!("    Max depth: {}\n", status.watch_config.max_depth);
         }
+    }
+    /// Resolves `base_root` from config (expanding leading `~/`) or falls back to
+    /// `~/Development`, then `~`, then `/`.
+    pub fn resolve_base_root(&self) -> PathBuf {
+        if let Some(ref br) = self.base_root {
+            let expanded = if let Some(stripped) = br.strip_prefix("~/") {
+                dirs::home_dir()
+                    .map(|home| home.join(stripped))
+                    .unwrap_or_else(|| PathBuf::from(br))
+            } else {
+                PathBuf::from(br)
+            };
+            if expanded.exists() {
+                return expanded;
+            }
+        }
+        if let Some(home) = dirs::home_dir() {
+            let dev = home.join("Development");
+            if dev.exists() {
+                return dev;
+            }
+            return home;
+        }
+        PathBuf::from("/")
     }
 }
 

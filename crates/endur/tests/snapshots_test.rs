@@ -71,7 +71,7 @@ fn test_commit_signature_using_endur_config() {
     let mut endur_config = Config::empty();
     endur_config.commit_author = Some("endur-config".to_string());
     endur_config.commit_email = Some("endur-config@email.com".to_string());
-    endur_config.save();
+    endur_config.save().unwrap();
 
     repo.write_file("foo.txt");
     repo.commit_all();
@@ -97,7 +97,7 @@ fn test_commit_signature_using_git_config() {
 
     env::set_var("ENDUR_CONFIG_HOME", tmp.path());
     let endur_config = Config::empty();
-    endur_config.save();
+    endur_config.save().unwrap();
 
     repo.write_file("foo.txt");
     repo.commit_all();
@@ -128,7 +128,7 @@ fn test_commit_signature_exclude_git_config() {
     env::set_var("ENDUR_CONFIG_HOME", tmp.path());
     let mut endur_config = Config::empty();
     endur_config.commit_exclude_git_config = true;
-    endur_config.save();
+    endur_config.save().unwrap();
 
     repo.write_file("foo.txt");
     repo.commit_all();

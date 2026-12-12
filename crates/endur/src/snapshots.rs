@@ -76,7 +76,11 @@ pub fn capture(path: &Path) -> Result<Option<CaptureStatus>, Error> {
         repo.branch(branch_name.as_str(), &head, false)?;
     }
 
-    let committer = Signature::now(&get_git_author(&repo), &get_git_email(&repo))?;
+    let endur_cfg = Config::load_or_err().ok();
+    let committer = Signature::now(
+        &get_git_author(&repo, endur_cfg.as_ref()),
+        &get_git_email(&repo, endur_cfg.as_ref()),
+    )?;
     let oid = repo.commit(
         Some(&format!("refs/heads/{}", branch_name)),
         &committer,
@@ -112,13 +116,15 @@ pub fn capture(path: &Path) -> Result<Option<CaptureStatus>, Error> {
     Ok(Some(status))
 }
 
-fn get_git_author(repo: &Repository) -> String {
-    let endur_cfg = Config::load();
-    if let Some(value) = endur_cfg.commit_author {
-        return value;
+fn get_git_author(repo: &Repository, endur_cfg: Option<&Config>) -> String {
+    if let Some(value) = endur_cfg.and_then(|c| c.commit_author.as_deref()) {
+        return value.to_string();
     }
 
-    if !endur_cfg.commit_exclude_git_config {
+    if !endur_cfg
+        .map(|c| c.commit_exclude_git_config)
+        .unwrap_or(false)
+    {
         if let Ok(git_cfg) = repo.config() {
             if let Ok(value) = git_cfg.get_string("user.name") {
                 return value;
@@ -129,13 +135,15 @@ fn get_git_author(repo: &Repository) -> String {
     "endur".to_string()
 }
 
-fn get_git_email(repo: &Repository) -> String {
-    let endur_cfg = Config::load();
-    if let Some(value) = endur_cfg.commit_email {
-        return value;
+fn get_git_email(repo: &Repository, endur_cfg: Option<&Config>) -> String {
+    if let Some(value) = endur_cfg.and_then(|c| c.commit_email.as_deref()) {
+        return value.to_string();
     }
 
-    if !endur_cfg.commit_exclude_git_config {
+    if !endur_cfg
+        .map(|c| c.commit_exclude_git_config)
+        .unwrap_or(false)
+    {
         if let Ok(git_cfg) = repo.config() {
             if let Ok(value) = git_cfg.get_string("user.email") {
                 return value;

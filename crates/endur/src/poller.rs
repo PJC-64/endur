@@ -113,7 +113,13 @@ pub async fn start() {
             }
             Some(_) = reload_rx.recv() => {
                 info!("Reloading configuration...");
-                let config = Config::load();
+                let config = match Config::load_or_err() {
+                    Ok(cfg) => cfg,
+                    Err(e) => {
+                        error!("Failed to reload config: {e}");
+                        continue;
+                    }
+                };
                 let new_repos: std::collections::HashSet<std::path::PathBuf> = config.git_repos().collect();
                 for repo in &currently_watched {
                     if !new_repos.contains(repo) {
@@ -351,16 +357,62 @@ async fn handle_ipc_command(
             let _ = reload_tx.send(());
             serde_json::json!({"status": "ok", "message": "Config reloaded"}).to_string()
         }
-        "status" => {
-            let config = Config::load();
-            serde_json::json!({
+        "status" => match Config::load_or_err() {
+            Ok(config) => serde_json::json!({
                 "status": "ok",
                 "version": env!("CARGO_PKG_VERSION"),
                 "message": format!("Watching {} paths", config.repos.len())
             })
-            .to_string()
-        }
+            .to_string(),
+            Err(e) => serde_json::json!({
+                "status": "error",
+                "version": env!("CARGO_PKG_VERSION"),
+                "message": format!("Error reading config file: {e}")
+            })
+            .to_string(),
+        },
         _ => serde_json::json!({"status": "error", "message": "Unknown command"}).to_string(),
+    }
+}
+
+/// Stops the running daemon via UDS IPC, falling back to an OS signal if needed.
+/// Only clears `runtime.db` PID metadata when the process has actually exited.
+pub async fn stop_daemon() -> Result<String, String> {
+    if let Ok(res) = send_uds_command("kill").await {
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if !RuntimeLock::is_active() {
+                return Ok(format!("Sent kill command to daemon: {res}"));
+            }
+        }
+        return Err("Daemon did not stop within 1 second after kill command.".to_string());
+    }
+
+    if !RuntimeLock::is_active() {
+        return Ok("Endur server is not running.".to_string());
+    }
+
+    let mut runtime_lock = RuntimeLock::load();
+    if let Some(pid) = runtime_lock.pid {
+        if !RuntimeLock::kill_process(pid) {
+            return Err(format!("Failed to signal endur server (PID {pid})."));
+        }
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if !RuntimeLock::is_active() {
+                runtime_lock = RuntimeLock::load();
+                runtime_lock.pid = None;
+                runtime_lock.save();
+                return Ok(format!(
+                    "Endur server (PID {pid}) terminated via process signal fallback."
+                ));
+            }
+        }
+        Err(format!(
+            "Endur server (PID {pid}) is still running after sending termination signal."
+        ))
+    } else {
+        Err("Endur server lock is held, but no PID is recorded in runtime.db.".to_string())
     }
 }
 
