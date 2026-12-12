@@ -406,7 +406,8 @@ async fn handle_ipc_command(
 /// Stops the running daemon via UDS IPC, falling back to an OS signal if needed.
 /// Only clears `runtime.db` PID metadata when the process has actually exited.
 pub async fn stop_daemon() -> Result<String, String> {
-    if let Ok(res) = send_uds_command("kill").await {
+    let kill_res = send_uds_command("kill").await.ok();
+    if let Some(res) = kill_res {
         for _ in 0..10 {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             if !RuntimeLock::is_active() {
