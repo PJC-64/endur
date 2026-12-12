@@ -714,12 +714,14 @@ async fn main() {
                     eprintln!("Error installing service: {e}");
                     process::exit(1);
                 }
+                println!("Endur startup service successfully installed and started.");
             }
             Some(("uninstall", _)) => {
                 if let Err(e) = service::uninstall() {
                     eprintln!("Error uninstalling service: {e}");
                     process::exit(1);
                 }
+                println!("Endur startup service successfully uninstalled.");
             }
             _ => {
                 eprintln!("Invalid service command. Use 'install' or 'uninstall'.");

@@ -444,29 +444,9 @@ pub enum ManagementMode {
 use crate::config::contains_git_repo;
 
 fn get_base_root() -> PathBuf {
-    let config = Config::load();
-    if let Some(ref br) = config.base_root {
-        let expanded = if let Some(stripped) = br.strip_prefix("~/") {
-            if let Some(home) = dirs::home_dir() {
-                home.join(stripped)
-            } else {
-                PathBuf::from(br)
-            }
-        } else {
-            PathBuf::from(br)
-        };
-        if expanded.exists() {
-            return expanded;
-        }
-    }
-    if let Some(home) = dirs::home_dir() {
-        let dev = home.join("Development");
-        if dev.exists() {
-            return dev;
-        }
-        return home;
-    }
-    PathBuf::from("/")
+    Config::load_or_err()
+        .unwrap_or_else(|_| Config::empty())
+        .resolve_base_root()
 }
 #[derive(Clone, Debug)]
 pub struct SnapshotMetric {
@@ -643,7 +623,7 @@ impl ControlCenterState {
         let mut entries = Vec::new();
 
         // 1. Option to watch current directory if it is a git repo itself
-        if current.join(".git").is_dir() {
+        if current.join(".git").exists() {
             entries.push(current.clone());
         }
 
@@ -1025,7 +1005,7 @@ pub async fn run_control_center() -> Result<(), Box<dyn std::error::Error>> {
                         KeyCode::Char(' ') if !state.selector_entries.is_empty() => {
                             // Watch highlighted folder (Space bar)
                             let selected_path = state.selector_entries[state.selector_selected_idx].clone();
-                            if selected_path.join(".git").is_dir() {
+                            if selected_path.join(".git").exists() {
                                 let path_str = selected_path.to_string_lossy().to_string();
                                 let mut config = crate::config::Config::load();
                                 if !config.repos.contains_key(&path_str) {
@@ -1884,7 +1864,7 @@ fn draw_control_center(f: &mut ratatui::Frame, state: &ControlCenterState) {
                         {
                             "↱ .. (Parent Directory)".to_string()
                         } else {
-                            let is_repo = entry.join(".git").is_dir();
+                            let is_repo = entry.join(".git").exists();
                             let suffix = if is_repo { " [Git Repo]" } else { "" };
                             let folder_name = entry
                                 .file_name()
