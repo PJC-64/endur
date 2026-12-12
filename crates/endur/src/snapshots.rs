@@ -244,18 +244,22 @@ pub fn list_snapshots(path: &Path, show_all: bool) -> Result<Vec<SnapshotInfo>, 
     // Try the SQLite cache first.
     let cached = if let Some(mut conn) = cache::open() {
         if cache::has_entries(&conn, path) {
-            // Cache hit – check if the newest entry is still valid in Git.
+            // Cache hit – verify that every distinct base branch still exists in Git.
             let snaps = cache::get_snapshots(&conn, path);
             let is_valid = if let Some(ref list) = snaps {
-                if let Some(first) = list.first() {
-                    if let Some(ref r) = repo {
-                        let branch_name = format!("endur/{}", first.base_hash);
-                        r.find_branch(&branch_name, git2::BranchType::Local).is_ok()
-                    } else {
-                        false
-                    }
-                } else {
+                if list.is_empty() {
                     true // Empty cache is valid
+                } else if let Some(ref r) = repo {
+                    let mut checked = std::collections::HashSet::new();
+                    list.iter().all(|snap| {
+                        if !checked.insert(snap.base_hash.as_str()) {
+                            return true;
+                        }
+                        let branch_name = format!("endur/{}", snap.base_hash);
+                        r.find_branch(&branch_name, git2::BranchType::Local).is_ok()
+                    })
+                } else {
+                    false
                 }
             } else {
                 false

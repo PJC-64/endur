@@ -290,29 +290,73 @@ async fn main() {
                 let _ = std::fs::create_dir_all(parent);
             }
 
-            let file_str = logfile_path.to_string_lossy().to_string();
             const MAX_LOG_SIZE: u64 = 20 * 1024 * 1024; // 20 MB
+            struct LogState {
+                file: File,
+                len: u64,
+            }
+            struct RotatingLogWriter<'a> {
+                guard: std::sync::MutexGuard<'a, LogState>,
+            }
+            impl Write for RotatingLogWriter<'_> {
+                fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                    let n = self.guard.file.write(buf)?;
+                    self.guard.len += n as u64;
+                    Ok(n)
+                }
+                fn flush(&mut self) -> std::io::Result<()> {
+                    self.guard.file.flush()
+                }
+            }
+
+            struct RotatingLogMakeWriter {
+                path: std::path::PathBuf,
+                state: std::sync::Mutex<LogState>,
+            }
+            impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for RotatingLogMakeWriter {
+                type Writer = RotatingLogWriter<'a>;
+                fn make_writer(&'a self) -> Self::Writer {
+                    let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.len > MAX_LOG_SIZE {
+                        let rotated = self.path.with_extension("log.old");
+                        let _ = std::fs::remove_file(&rotated);
+                        let _ = std::fs::rename(&self.path, &rotated);
+                        if let Ok(new_file) = OpenOptions::new()
+                            .append(true)
+                            .create(true)
+                            .open(&self.path)
+                        {
+                            guard.file = new_file;
+                            guard.len = 0;
+                        }
+                    }
+                    RotatingLogWriter { guard }
+                }
+            }
+
+            let initial_file = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&logfile_path)
+                .unwrap_or_else(|e| {
+                    eprintln!(
+                        "Unable to open file {} for logging due to {e}",
+                        logfile_path.display()
+                    );
+                    std::process::exit(1);
+                });
+            let initial_len = initial_file.metadata().map(|m| m.len()).unwrap_or(0);
+            let make_writer = RotatingLogMakeWriter {
+                path: logfile_path.clone(),
+                state: std::sync::Mutex::new(LogState {
+                    file: initial_file,
+                    len: initial_len,
+                }),
+            };
+
             Registry::default()
                 .with(env_filter)
-                .with(NestedJsonLayer::new(move || {
-                    let log_p = std::path::Path::new(&file_str);
-                    if let Ok(meta) = std::fs::metadata(log_p) {
-                        if meta.len() > MAX_LOG_SIZE {
-                            let rotated = log_p.with_extension("log.old");
-                            let _ = std::fs::remove_file(&rotated);
-                            let _ = std::fs::rename(log_p, &rotated);
-                        }
-                    }
-                    let result_open_file =
-                        OpenOptions::new().append(true).create(true).open(&file_str);
-                    match result_open_file {
-                        Ok(f) => f,
-                        Err(e) => {
-                            eprintln!("Unable to open file {file_str} for logging due to {e}");
-                            std::process::exit(1);
-                        }
-                    }
-                }))
+                .with(NestedJsonLayer::new(make_writer))
                 .init();
 
             info!("Started serving with endur v{}", crate_version!());

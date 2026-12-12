@@ -60,13 +60,10 @@ impl WatcherManager {
                                     continue;
                                 }
 
-                                // Check if ignored by gitignore
+                                // Check if ignored by gitignore (including parent directories)
                                 if let Some(gitignore) = gitignores_map.get(repo_path) {
-                                    if let Ok(rel_path) = canon_path.strip_prefix(repo_path) {
-                                        let is_dir = canon_path.is_dir();
-                                        if gitignore.matched(rel_path, is_dir).is_ignore() {
-                                            continue;
-                                        }
+                                    if is_ignored_by_gitignore(gitignore, repo_path, &canon_path) {
+                                        continue;
                                     }
                                 }
 
@@ -111,5 +108,48 @@ impl WatcherManager {
         info!("Stopping file watch for repo: {}", repo_path.display());
         self.gitignores.lock().unwrap().remove(&repo_path);
         let _ = self.watcher.unwatch(&repo_path);
+    }
+}
+
+fn is_ignored_by_gitignore(gitignore: &Gitignore, repo_path: &Path, canon_path: &Path) -> bool {
+    if let Ok(rel_path) = canon_path.strip_prefix(repo_path) {
+        let is_dir = canon_path.is_dir();
+        return gitignore
+            .matched_path_or_any_parents(rel_path, is_dir)
+            .is_ignore();
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ignored_subdirectory_matches_nested_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let gitignore_path = repo.join(".gitignore");
+        std::fs::write(&gitignore_path, "target/\nnode_modules/\n").unwrap();
+
+        let mut builder = GitignoreBuilder::new(repo);
+        builder.add(&gitignore_path);
+        let gitignore = builder.build().unwrap();
+
+        assert!(is_ignored_by_gitignore(
+            &gitignore,
+            repo,
+            &repo.join("target/debug/app")
+        ));
+        assert!(is_ignored_by_gitignore(
+            &gitignore,
+            repo,
+            &repo.join("node_modules/pkg/index.js")
+        ));
+        assert!(!is_ignored_by_gitignore(
+            &gitignore,
+            repo,
+            &repo.join("src/main.rs")
+        ));
     }
 }

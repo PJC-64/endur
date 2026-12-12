@@ -47,6 +47,7 @@ pub fn open() -> Option<Connection> {
 
     match Connection::open(&path) {
         Ok(conn) => {
+            let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
             if init_schema(&conn).is_ok() {
                 Some(conn)
             } else {

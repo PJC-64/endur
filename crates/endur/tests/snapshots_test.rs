@@ -435,6 +435,45 @@ fn test_list_snapshots_stale_cache_invalidation() {
 
 #[test]
 #[serial]
+fn test_list_snapshots_stale_older_branch_invalidation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache_dir = tmp.path().join("endur_cache");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    env::set_var("ENDUR_CACHE_HOME", &cache_dir);
+
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let mut repo = util::git_repo::GitRepo::new(repo_dir);
+    repo.init();
+    repo.write_file("foo.txt");
+    repo.commit_all();
+
+    // Create an older snapshot on commit 1
+    repo.change_file("foo.txt");
+    let old_status = snapshots::capture(repo.dir.as_path()).unwrap().unwrap();
+
+    // Make a new formal commit and create a newer snapshot on commit 2
+    repo.commit_all();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    repo.change_file("foo.txt");
+    let new_status = snapshots::capture(repo.dir.as_path()).unwrap().unwrap();
+
+    let list1 = snapshots::list_snapshots(repo.dir.as_path(), true).unwrap();
+    assert_eq!(list1.len(), 2);
+
+    // Delete ONLY the older endur branch while keeping the newest one intact
+    repo.git(&["branch", "-D", &old_status.endur_branch])
+        .unwrap();
+
+    let list2 = snapshots::list_snapshots(repo.dir.as_path(), true).unwrap();
+    assert_eq!(list2.len(), 1);
+    assert_eq!(list2[0].commit_hash, new_status.commit_hash);
+
+    env::remove_var("ENDUR_CACHE_HOME");
+}
+
+#[test]
+#[serial]
 fn test_prune_snapshots() {
     let tmp = tempfile::tempdir().unwrap();
     let cache_dir = tmp.path().join("endur_cache");
