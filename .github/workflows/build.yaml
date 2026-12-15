@@ -85,5 +85,6 @@ jobs:
         uses: actions-rust-lang/audit@v1
         with:
           ignore: RUSTSEC-2024-0429
+          create-issues: false
 
 

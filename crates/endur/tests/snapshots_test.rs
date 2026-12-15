@@ -8,6 +8,7 @@ mod util;
 extern crate serial_test;
 
 #[test]
+#[serial]
 fn change_single_file() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = repo_and_file!(tmp, "foo.txt");
@@ -19,6 +20,7 @@ fn change_single_file() {
 }
 
 #[test]
+#[serial]
 fn no_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = repo_and_file!(tmp, "foo.txt");
@@ -29,6 +31,7 @@ fn no_changes() {
 
 /// It keeps capturing commits during a merge conflict
 #[test]
+#[serial]
 fn during_merge_conflicts() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = repo_and_file!(tmp, "foo.txt");
@@ -147,6 +150,7 @@ fn test_commit_signature_exclude_git_config() {
 }
 
 #[test]
+#[serial]
 fn test_index_isolation() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = repo_and_file!(tmp, "foo.txt");
@@ -211,6 +215,7 @@ fn test_list_snapshots() {
 }
 
 #[test]
+#[serial]
 fn test_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = util::git_repo::GitRepo::new(tmp.path().to_path_buf());
@@ -252,6 +257,7 @@ fn test_restore() {
 }
 
 #[test]
+#[serial]
 fn test_discrete_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = util::git_repo::GitRepo::new(tmp.path().to_path_buf());
@@ -293,6 +299,7 @@ fn test_discrete_restore() {
 }
 
 #[test]
+#[serial]
 fn test_discrete_restore_with_absolute_path() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = util::git_repo::GitRepo::new(tmp.path().to_path_buf());
@@ -334,6 +341,7 @@ fn test_discrete_restore_with_absolute_path() {
 }
 
 #[test]
+#[serial]
 fn test_get_snapshot_files() {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = repo_and_file!(tmp, "foo.txt");
@@ -352,6 +360,7 @@ fn test_get_snapshot_files() {
 }
 
 #[test]
+#[serial]
 fn test_get_snapshot_files_with_deleted_file() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = repo_and_file!(tmp, "foo.txt");
